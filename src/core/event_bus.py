@@ -21,6 +21,7 @@ class EventType(str, enum.Enum):
 
     TRADE = "TRADE"
     TICKER = "TICKER"
+    ORDERBOOK = "ORDERBOOK"
     CANDLE = "CANDLE"
     SIGNAL = "SIGNAL"
     ORDER = "ORDER"
@@ -80,6 +81,21 @@ class TickerEvent:
     best_bid_price: float
     best_bid_size: float
     timestamp_ms: int
+    received_ns: int
+
+
+@dataclass(slots=True)
+class OrderbookEvent:
+    """WebSocket orderbook 채널 이벤트."""
+
+    market: str
+    timestamp_ms: int
+    best_ask_price: float
+    best_ask_size: float
+    best_bid_price: float
+    best_bid_size: float
+    total_ask_size: float
+    total_bid_size: float
     received_ns: int
 
 

@@ -11,6 +11,7 @@ import json
 import logging
 import random
 import uuid
+from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
 import websockets
@@ -22,6 +23,25 @@ from config.trading_params import get_param
 logger = logging.getLogger(__name__)
 
 MessageHandler = Callable[[bytes | str], Awaitable[None]]
+
+
+@dataclass(slots=True)
+class SubscriptionSpec:
+    """동적 구독 스펙."""
+
+    trade_codes: list[str] = field(default_factory=list)
+    ticker_codes: list[str] = field(default_factory=list)
+    orderbook_codes: list[str] = field(default_factory=list)
+    use_default_format: bool = True
+
+    def normalized(self) -> "SubscriptionSpec":
+        """중복 제거 및 정렬된 구독 스펙을 반환."""
+        return SubscriptionSpec(
+            trade_codes=sorted(set(self.trade_codes)),
+            ticker_codes=sorted(set(self.ticker_codes)),
+            orderbook_codes=sorted(set(self.orderbook_codes)),
+            use_default_format=self.use_default_format,
+        )
 
 
 class WebSocketConnection:
@@ -39,7 +59,8 @@ class WebSocketConnection:
         on_message: MessageHandler | None = None,
         on_reconnect: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        self._markets = markets or list(get_param("markets", ["KRW-BTC"]))
+        initial_markets = markets or list(get_param("markets", ["KRW-BTC"]))
+        self._subscription = SubscriptionSpec(trade_codes=initial_markets).normalized()
         self._on_message = on_message
         self._on_reconnect = on_reconnect
         self._ws: ClientConnection | None = None
@@ -48,15 +69,19 @@ class WebSocketConnection:
         self._base_delay = 1.0
         self._max_delay = 60.0
 
-    def _build_subscribe_payload(self) -> str:
+    def _build_subscribe_payload(self, spec: SubscriptionSpec | None = None) -> str:
         """업비트 WebSocket 구독 포맷 생성."""
+        current = (spec or self._subscription).normalized()
         ticket = str(uuid.uuid4())
-        payload = [
-            {"ticket": ticket},
-            {"type": "trade", "codes": self._markets},
-            {"type": "ticker", "codes": self._markets},
-            {"format": "DEFAULT"},
-        ]
+        payload: list[dict] = [{"ticket": ticket}]
+        if current.trade_codes:
+            payload.append({"type": "trade", "codes": current.trade_codes})
+        if current.ticker_codes:
+            payload.append({"type": "ticker", "codes": current.ticker_codes})
+        if current.orderbook_codes:
+            payload.append({"type": "orderbook", "codes": current.orderbook_codes})
+        if current.use_default_format:
+            payload.append({"format": "DEFAULT"})
         return json.dumps(payload)
 
     @property
@@ -78,7 +103,12 @@ class WebSocketConnection:
         )
         await self._ws.send(self._build_subscribe_payload())
         self._attempt = 0
-        logger.info("WebSocket 연결 및 구독 완료: %s", self._markets)
+        logger.info(
+            "WebSocket 구독 완료 trade=%d ticker=%d orderbook=%d",
+            len(self._subscription.trade_codes),
+            len(self._subscription.ticker_codes),
+            len(self._subscription.orderbook_codes),
+        )
 
     async def close(self) -> None:
         """연결 종료."""
@@ -93,6 +123,42 @@ class WebSocketConnection:
         await self.connect()
         if self._on_reconnect:
             await self._on_reconnect()
+
+    async def update_subscriptions(
+        self,
+        trade_codes: list[str],
+        ticker_codes: list[str],
+        orderbook_codes: list[str],
+    ) -> None:
+        """
+        기존 세션을 유지한 채 동적 구독을 갱신합니다.
+
+        서버가 증분 구독만 허용할 수 있으므로 전체 구독 스펙을 재전송합니다.
+        """
+        next_spec = SubscriptionSpec(
+            trade_codes=trade_codes,
+            ticker_codes=ticker_codes,
+            orderbook_codes=orderbook_codes,
+        ).normalized()
+
+        if next_spec == self._subscription:
+            return
+
+        self._subscription = next_spec
+        if self.is_mock or self._ws is None:
+            return
+
+        try:
+            await self._ws.send(self._build_subscribe_payload(self._subscription))
+            logger.info(
+                "구독 갱신 trade=%d ticker=%d orderbook=%d",
+                len(self._subscription.trade_codes),
+                len(self._subscription.ticker_codes),
+                len(self._subscription.orderbook_codes),
+            )
+        except Exception as exc:
+            logger.warning("동적 구독 갱신 실패, 재구독 수행: %s", exc)
+            await self.resubscribe()
 
     def _backoff_delay(self) -> float:
         """지수 백오프 + jitter."""

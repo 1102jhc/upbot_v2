@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +39,32 @@ DEFAULT_PARAMS: dict[str, Any] = {
     "volume_spike_mult": 2.0,
     "timestamp_skew_ms": 50,
     "lock_timeout_sec": 0.2,
+    # --- 동적 스캐너 엔진 파라미터 ---
+    # 아래 항목은 data/trading_params.json 수정으로 런타임 Hot-Reload 됩니다.
+    # 환경변수도 초기 기본값으로만 반영됩니다(우선순위: json > env 기본값).
+    "scanner_window_sec": float(os.getenv("SCANNER_WINDOW_SEC", "5")),
+    "scanner_burst_multiplier": float(os.getenv("SCANNER_BURST_MULTIPLIER", "5.0")),
+    "scanner_abs_notional_krw": float(
+        os.getenv("SCANNER_ABS_NOTIONAL_KRW", "50000000")
+    ),
+    "scanner_max_targets": int(os.getenv("SCANNER_MAX_TARGETS", "7")),
+    "scanner_feedback_interval_sec": float(
+        os.getenv("SCANNER_FEEDBACK_INTERVAL_SEC", "60")
+    ),
+    "scanner_feedback_on_change": True,
 }
+
+SCANNER_PARAM_KEYS: tuple[str, ...] = (
+    "scanner_window_sec",
+    "scanner_burst_multiplier",
+    "scanner_abs_notional_krw",
+    "scanner_max_targets",
+)
+
+SCANNER_FEEDBACK_KEYS: tuple[str, ...] = SCANNER_PARAM_KEYS + (
+    "scanner_feedback_interval_sec",
+    "scanner_feedback_on_change",
+)
 
 PARAMS_FILE = Path(DATA_DIR) / "trading_params.json"
 
@@ -65,6 +91,11 @@ def get_param(key: str, default: Any = None) -> Any:
 def get_params_snapshot() -> dict[str, Any]:
     """현재 파라미터 전체 스냅샷 (읽기 전용 복사)."""
     return dict(_params)
+
+
+def get_scanner_params_snapshot() -> dict[str, Any]:
+    """스캐너·피드백 관련 파라미터 스냅샷."""
+    return {key: get_param(key) for key in SCANNER_FEEDBACK_KEYS}
 
 
 async def reload_params() -> bool:

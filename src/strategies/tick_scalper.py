@@ -11,6 +11,7 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 from collections import deque
+from typing import Callable
 
 import numpy as np
 
@@ -43,8 +44,13 @@ class TickScalperStrategy(BaseStrategy):
     NumPy pre-allocated 배열 + deque(maxlen=100) in-place 갱신.
     """
 
-    def __init__(self, latency: LatencyTracker) -> None:
+    def __init__(
+        self,
+        latency: LatencyTracker,
+        allowed_markets_provider: Callable[[], set[str]] | None = None,
+    ) -> None:
         self._latency = latency
+        self._allowed_markets_provider = allowed_markets_provider
         self._closes: dict[str, deque[float]] = {}
         self._volumes: dict[str, deque[float]] = {}
         self._ai_scores: dict[str, float] = {}
@@ -67,6 +73,10 @@ class TickScalperStrategy(BaseStrategy):
         return alpha * value + (1 - alpha) * prev
 
     async def on_candle(self, candle: CandleEvent) -> SignalEvent | None:
+        if self._allowed_markets_provider is not None:
+            allowed = self._allowed_markets_provider()
+            if allowed and candle.market not in allowed:
+                return None
         self._latency.start_processing(candle.market)
 
         self._ensure_buffers(candle.market)

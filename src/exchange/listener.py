@@ -16,6 +16,7 @@ from src.core.clock import LatencyTracker
 from src.core.event_bus import (
     EventBus,
     EventType,
+    OrderbookEvent,
     ResyncEvent,
     TickerEvent,
     TradeEvent,
@@ -52,12 +53,21 @@ _SIMPLE_TICKER_MAP = {
     "tms": "timestamp",
 }
 
+_SIMPLE_ORDERBOOK_MAP = {
+    "ty": "type",
+    "cd": "code",
+    "tms": "timestamp",
+    "tas": "total_ask_size",
+    "tbs": "total_bid_size",
+    "obu": "orderbook_units",
+}
+
 
 class WebSocketListener:
     """
     WebSocket 메시지 Producer.
 
-    orjson으로 파싱 후 EventBus에 TradeEvent / TickerEvent 발행.
+    orjson으로 파싱 후 EventBus에 TradeEvent / TickerEvent / OrderbookEvent 발행.
     """
 
     def __init__(
@@ -114,6 +124,9 @@ class WebSocketListener:
         elif msg_type == "ticker":
             normalized = self._normalize_keys(data, _SIMPLE_TICKER_MAP)
             await self._handle_ticker(normalized)
+        elif msg_type == "orderbook":
+            normalized = self._normalize_keys(data, _SIMPLE_ORDERBOOK_MAP)
+            await self._handle_orderbook(normalized)
 
     async def _handle_trade(self, data: dict[str, Any]) -> None:
         """Trade 채널 — sequential_id 검증 + TradeEvent 발행."""
@@ -129,11 +142,6 @@ class WebSocketListener:
                     market, last + 1, seq, "sequential_id 역순 또는 중복"
                 )
                 return
-            if seq > last + 1:
-                await self._emit_resync(
-                    market, last + 1, seq, f"sequential_id gap (last={last})"
-                )
-                # gap이어도 현재 패킷은 처리 (best-effort)
 
         self._last_seq[market] = seq
 
@@ -172,6 +180,25 @@ class WebSocketListener:
             received_ns=LT.now_ns(),
         )
         await self._bus.publish(EventType.TICKER, event)
+
+    async def _handle_orderbook(self, data: dict[str, Any]) -> None:
+        """Orderbook 채널 — OrderbookEvent 발행."""
+        market = str(data.get("code", ""))
+        ts = int(data.get("timestamp", 0))
+        units = data.get("orderbook_units") or []
+        first_unit = units[0] if units else {}
+        event = OrderbookEvent(
+            market=market,
+            timestamp_ms=ts,
+            best_ask_price=float(first_unit.get("ask_price", 0) or 0),
+            best_ask_size=float(first_unit.get("ask_size", 0) or 0),
+            best_bid_price=float(first_unit.get("bid_price", 0) or 0),
+            best_bid_size=float(first_unit.get("bid_size", 0) or 0),
+            total_ask_size=float(data.get("total_ask_size", 0) or 0),
+            total_bid_size=float(data.get("total_bid_size", 0) or 0),
+            received_ns=LT.now_ns(),
+        )
+        await self._bus.publish(EventType.ORDERBOOK, event)
 
     async def _emit_resync(
         self,

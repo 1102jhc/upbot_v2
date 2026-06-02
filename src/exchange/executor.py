@@ -12,7 +12,7 @@ import logging
 import math
 import uuid
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 import pyupbit
 
@@ -408,6 +408,8 @@ class OrderExecutor:
         async_logger: AsyncLogger,
         price_feed: dict[str, float],
         tick_sizes: dict[str, float] | None = None,
+        allowed_markets_provider: Callable[[], set[str]] | None = None,
+        on_market_flattened: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._bus = bus
         self._exchange = exchange
@@ -418,6 +420,8 @@ class OrderExecutor:
         self._prices = price_feed
         self._tick_sizes = tick_sizes or {}
         self._fsm = OrderFSM()
+        self._allowed_markets_provider = allowed_markets_provider
+        self._on_market_flattened = on_market_flattened
 
     async def load_tick_sizes(self, markets: list[str]) -> None:
         """REST /v1/orderbook/instruments로 tick_size 캐시."""
@@ -443,7 +447,7 @@ class OrderExecutor:
                     pass
             return result
 
-        if TRADING_MODE == TradingMode.MOCK:
+        if TRADING_MODE in (TradingMode.MOCK, TradingMode.DRY_RUN):
             return
 
         fetched = await asyncio.to_thread(_fetch)
@@ -469,6 +473,12 @@ class OrderExecutor:
         if not await self._fsm.can_submit(signal.market):
             logger.info("FSM — 중복 주문 차단 [%s]", signal.market)
             return
+
+        if self._allowed_markets_provider is not None:
+            allowed = self._allowed_markets_provider()
+            if allowed and signal.market not in allowed:
+                logger.debug("허용 종목 외 시그널 차단 [%s]", signal.market)
+                return
 
         min_krw = float(get_param("min_order_krw", 5000))
         order_krw = float(get_param("order_krw", 100_000))
@@ -568,6 +578,9 @@ class OrderExecutor:
                 }
             )
             await self._logger.log_latency("EGRESS", market, egress_ns)
+            remain = await self._position.get_position(symbol)
+            if remain.volume <= 0 and self._on_market_flattened is not None:
+                await self._on_market_flattened(market)
         else:
             await self._fsm.transition(market, OrderState.CANCELED)
             await self._guard.record_order_error()
@@ -587,6 +600,8 @@ class OrderExecutor:
             market = f"KRW-{symbol}"
             logger.info("청산 매도 [%s] volume=%.8f", market, pos.volume)
             await self._exchange.sell_market_order(market, pos.volume)
+            if self._on_market_flattened is not None:
+                await self._on_market_flattened(market)
 
     async def run_consumer(self, queue: asyncio.Queue[Any]) -> None:
         """SignalEvent Queue consumer 루프."""

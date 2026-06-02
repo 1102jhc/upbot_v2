@@ -57,6 +57,16 @@ class ThrottledNotifier:
         except Exception as exc:
             logger.warning("Telegram 예외: %s", exc)
 
+    async def send_immediate(self, text: str) -> None:
+        """배치 요약과 분리된 즉시 텔레그램 전송."""
+        await self._send_telegram(text)
+
+    async def send_trade_fill(self, mode: str, market: str, side: str) -> None:
+        """종목별 체결 알림 즉시 전송."""
+        action = "매수 완료" if side.upper() == "BID" else "매도 완료"
+        symbol = market.replace("KRW-", "")
+        await self.send_immediate(f"[{mode}] {symbol} {action}")
+
     async def flush(self) -> None:
         """누적 요약 전송."""
         krw = await self._position.get_krw()
