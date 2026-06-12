@@ -82,6 +82,8 @@ class TickerEvent:
     best_bid_size: float
     timestamp_ms: int
     received_ns: int
+    opening_price: float = 0.0
+    signed_change_rate: float = 0.0
 
 
 @dataclass(slots=True)
@@ -97,6 +99,25 @@ class OrderbookEvent:
     total_ask_size: float
     total_bid_size: float
     received_ns: int
+    ask_levels: tuple[tuple[float, float], ...] = ()
+    bid_levels: tuple[tuple[float, float], ...] = ()
+
+
+@dataclass(slots=True)
+class OrderbookSnapshot:
+    """단일 마켓 호가 스냅샷 (전략·매니저 공통 DTO)."""
+
+    market: str
+    best_ask_price: float
+    best_ask_size: float
+    best_bid_price: float
+    best_bid_size: float
+    last_trade_price: float
+    timestamp_ms: int
+    ask_levels: tuple[tuple[float, float], ...] = ()
+    bid_levels: tuple[tuple[float, float], ...] = ()
+    total_ask_size: float = 0.0
+    total_bid_size: float = 0.0
 
 
 @dataclass(slots=True)
@@ -122,6 +143,7 @@ class SignalEvent:
     strength: float
     ai_score: float
     generated_ns: int
+    strategy_id: str = ""
 
 
 @dataclass(slots=True)

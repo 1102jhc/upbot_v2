@@ -67,7 +67,7 @@ def format_message(ctx: ScannerFeedbackContext) -> str:
         f"추가={ctx.targets_added_since_last}"
     )
     lines.append(
-        f"구독: trade={ctx.all_markets_count} ticker/ob={selective_count}"
+        f"구독: trade/ticker/ob={selective_count} scan=REST/{ctx.all_markets_count}"
     )
 
     if ctx.param_diff:
@@ -83,6 +83,9 @@ async def emit(ctx: ScannerFeedbackContext, notifier: ThrottledNotifier) -> None
     """로그 + (조건부) 텔레그램 즉시 전송."""
     text = format_message(ctx)
     logger.info("%s", text)
+
+    if not bool(get_param("scanner_feedback_telegram", False)):
+        return
 
     send_telegram = True
     if ctx.reason == "hot_reload":

@@ -52,12 +52,19 @@ class CircuitBreaker:
         async with TimedLock(self._lock, self._timeout()):
             self._order_error_streak = 0
 
+    async def record_order_deferred(self) -> None:
+        """호가 지연 등 주문 미전송 — consecutive_errors 변경 없음."""
+        return
+
     async def record_order_error(self) -> None:
-        """주문 에러 3연속 시 HALT."""
+        """주문 에러 3연속 시 HALT (데드락 방지 적용)."""
+        needs_halt = False
         async with TimedLock(self._lock, self._timeout()):
             self._order_error_streak += 1
             if self._order_error_streak >= 3:
-                await self._halt("주문 에러 3회 연속")
+                needs_halt = True
+        if needs_halt:
+            await self._halt("주문 에러 3회 연속")
 
     async def record_latency_breach(
         self,
@@ -91,7 +98,7 @@ class CircuitBreaker:
             logger.info("CircuitBreaker COOL_DOWN 해제 → RUNNING")
 
     async def check_daily_loss(self, prices: dict[str, float] | None = None) -> None:
-        """당일 누적 손실 2% 초과 시 HALT."""
+        """당일 누적 손실이 daily_loss_limit_pct(기본 5%) 초과 시 HALT."""
         limit = float(get_param("daily_loss_limit_pct", 0.02))
         pnl = await self._position.daily_pnl_pct(prices)
         if pnl < -limit:
@@ -100,6 +107,8 @@ class CircuitBreaker:
     async def _halt(self, reason: str) -> None:
         """메인 루프 차단 및 포지션 동결."""
         async with TimedLock(self._lock, self._timeout()):
+            if self._halted:
+                return
             self._halted = True
             self._halt_reason = reason
             set_system_status(SystemStatus.HALTED)

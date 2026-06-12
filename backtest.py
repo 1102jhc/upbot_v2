@@ -1,8 +1,9 @@
 """
 틱 리플레이어(Tick Replayer) 기반 초고속 동시성 패리티 백테스터.
 
-과거 체결 틱을 EventBus에 비동기 스트리밍하여
-실전 WebSocket 환경과 동일한 락·FSM·SSOT 경로를 검증합니다.
+tick_scalper 폐기 이후 전략 백테스트는 중단됩니다.
+샘플 틱 생성(--generate-sample)만 지원합니다.
+실전 파이프라인 검증은 main_hft.py DRY_RUN을 사용하세요.
 """
 
 from __future__ import annotations
@@ -12,27 +13,20 @@ import asyncio
 import json
 import logging
 import random
-import sys
 import time
 from pathlib import Path
 from typing import Any
 
-from config.environment import TRADING_MODE, TradingMode, set_system_status, SystemStatus
-from config.trading_params import get_param
-from src.core.clock import LatencyTracker
-from src.core.event_bus import EventBus, EventType
-from src.data.candle_builder import CandleBuilder
-from src.data.orderbook import OrderbookManager
 from src.exchange.connection import WebSocketConnection
-from src.exchange.executor import MockExchange, OrderExecutor, create_exchange
 from src.exchange.listener import WebSocketListener
-from src.infrastructure.async_logger import AsyncLogger
-from src.risk.guard import CircuitBreaker
-from src.risk.position import PositionTracker
-from src.strategies.tick_scalper import StrategyRunner, TickScalperStrategy
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("backtest")
+
+_BACKTEST_DISABLED_MSG = (
+    "backtest.py: tick_scalper 폐기됨. "
+    "실전 파이프라인 검증은 main_hft.py DRY_RUN을 사용하세요."
+)
 
 
 class TickReplayer:
@@ -120,74 +114,8 @@ def generate_sample_ticks(path: Path, count: int = 200) -> None:
 
 
 async def run_backtest(ticks_path: Path, speed: float) -> None:
-    """백테스트 메인 — MOCK 모드 + TickReplayer."""
-    if TRADING_MODE != TradingMode.MOCK:
-        logger.warning("백테스트는 MOCK 모드 권장 — 현재: %s", TRADING_MODE.value)
-
-    bus = EventBus()
-    price_feed: dict[str, float] = {}
-    latency = LatencyTracker()
-    position = PositionTracker()
-    await position.initialize()
-    guard = CircuitBreaker(position)
-    async_logger = AsyncLogger()
-    await async_logger.start()
-
-    exchange = create_exchange(position, price_feed, {})
-    assert isinstance(exchange, MockExchange)
-    mock_exchange = exchange
-
-    executor = OrderExecutor(
-        bus=bus,
-        exchange=exchange,
-        position=position,
-        guard=guard,
-        latency=latency,
-        async_logger=async_logger,
-        price_feed=price_feed,
-    )
-
-    orderbook = OrderbookManager(bus, mock_exchange, price_feed)
-    candle_builder = CandleBuilder(bus, latency)
-    strategy = TickScalperStrategy(latency)
-    strategy_runner = StrategyRunner(bus, strategy)
-
-    listener = WebSocketListener(bus, latency)
-    ws = WebSocketConnection(on_message=listener.handle_raw_message)
-
-    # Consumer 태스크 (실전과 동일 wiring)
-    tasks = [
-        asyncio.create_task(orderbook.run_trade_consumer(bus.subscribe(EventType.TRADE))),
-        asyncio.create_task(orderbook.run_ticker_consumer(bus.subscribe(EventType.TICKER))),
-        asyncio.create_task(candle_builder.run_trade_consumer(bus.subscribe(EventType.TRADE))),
-        asyncio.create_task(candle_builder.run_ticker_consumer(bus.subscribe(EventType.TICKER))),
-        asyncio.create_task(candle_builder.flush_loop()),
-        asyncio.create_task(strategy_runner.run_candle_consumer(bus.subscribe(EventType.CANDLE))),
-        asyncio.create_task(executor.run_consumer(bus.subscribe(EventType.SIGNAL))),
-    ]
-
-    set_system_status(SystemStatus.RUNNING)
-    replayer = TickReplayer(ticks_path, speed=speed)
-    await replayer.replay(listener, ws)
-
-    # 봉 flush 대기
-    await asyncio.sleep(2)
-
-    snap = await position.snapshot_dict()
-    from src.core.clock import LatencyKind
-
-    logger.info("백테스트 완료 — KRW=%.0f positions=%s", snap["krw"], snap["positions"])
-    logger.info(
-        "Latency avg(ms) I/P/E: %.2f / %.2f / %.2f",
-        latency.avg_latency_ms(LatencyKind.INGRESS),
-        latency.avg_latency_ms(LatencyKind.PROCESSING),
-        latency.avg_latency_ms(LatencyKind.EGRESS),
-    )
-
-    for t in tasks:
-        t.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
-    await async_logger.stop()
+    """백테스트 메인 — tick_scalper 폐기로 실행 중단."""
+    raise SystemExit(_BACKTEST_DISABLED_MSG)
 
 
 def main() -> None:
@@ -213,6 +141,8 @@ def main() -> None:
 
     if args.generate_sample or not path.exists():
         generate_sample_ticks(path)
+        if args.generate_sample:
+            return
 
     asyncio.run(run_backtest(path, args.speed))
 

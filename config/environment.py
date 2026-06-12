@@ -52,6 +52,13 @@ TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 # --- MOCK 초기 자본 ---
 MOCK_INITIAL_KRW: float = float(os.getenv("MOCK_INITIAL_KRW", "10000000"))
 
+# --- DRY_RUN 파이프라인 검증 (전략 우회 1회 매수 테스트) ---
+FORCE_BUY_TEST: bool = os.getenv("FORCE_BUY_TEST", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+)
+
 # --- WebSocket ---
 UPBIT_WS_URL: str = "wss://api.upbit.com/websocket/v1"
 

@@ -1,0 +1,18 @@
+# 1. 봇 구동 로그 파일 제외
+*.log
+upbot_hft.log
+
+# 2. 로컬 데이터베이스 및 임시 파일 제외
+*.db
+upbot_hft.db
+*.db-journal
+
+# 3. 대용량 틱 데이터 및 파라터 백업 JSON 제외
+data/ticks_krw_btc.json
+data/*.json
+# (주의: 만약 data/trading_params.json까지 AI가 못 읽게 만들고 싶지 않다면 아래처럼 예외 처리를 해줍니다)
+# !data/trading_params.json
+
+# 4. 파이썬 컴파일 캐시 폴더 제외
+**/__pycache__/
+*.pyc
